@@ -1,0 +1,145 @@
+plugins {
+    id "com.android.application"
+    id "kotlin-android"
+    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    id "dev.flutter.flutter-gradle-plugin"
+}
+
+def paddleOcrAssetDir = (project.findProperty("paddleOcrAssetDir") ?: "paddleocr").toString()
+def paddleOcrDownloadAssets = (project.findProperty("paddleOcrDownloadAssets") ?: "false").toBoolean()
+def paddleOcrCacheDir = (project.findProperty("paddleOcrCacheDir") ?: "${rootProject.buildDir}/paddleocr-cache").toString()
+def paddleOcrEnableNative = (project.findProperty("paddleOcrEnableNative") ?: "false").toBoolean()
+def paddleOcrAbiFilters = (project.findProperty("paddleOcrAbiFilters") ?: "arm64-v8a").toString().split(',').collect { it.trim() }.findAll { !it.isEmpty() }
+
+def paddleOcrArchives = [
+    [
+        src : 'https://paddleocr.bj.bcebos.com/PP-OCRv3/chinese/ch_PP-OCRv3_det_infer.tar',
+        dest: "${projectDir}/src/main/assets/${paddleOcrAssetDir}/models/ch_PP-OCRv3_det_infer",
+    ],
+    [
+        src : 'https://paddleocr.bj.bcebos.com/PP-OCRv3/chinese/ch_PP-OCRv3_rec_infer.tar',
+        dest: "${projectDir}/src/main/assets/${paddleOcrAssetDir}/models/ch_PP-OCRv3_rec_infer",
+    ],
+    [
+        src : 'https://paddleocr.bj.bcebos.com/PP-OCRv3/chinese/ch_ppocr_mobile_v2.0_cls_infer.tar',
+        dest: "${projectDir}/src/main/assets/${paddleOcrAssetDir}/models/ch_ppocr_mobile_v2.0_cls_infer",
+    ],
+    [
+        src : 'https://paddleocr.bj.bcebos.com/ppocr/utils/ppocr_keys_v1.txt',
+        dest: "${projectDir}/src/main/assets/${paddleOcrAssetDir}/labels/ppocr_keys_v1.txt",
+        raw : true,
+    ],
+    [
+        src : 'https://paddleocr.bj.bcebos.com/libs/paddle_lite_libs_v2_10.tar.gz',
+        dest: "${projectDir}/PaddleLite",
+    ],
+    [
+        src : 'https://paddlelite-demo.bj.bcebos.com/libs/android/opencv-4.2.0-android-sdk.tar.gz',
+        dest: "${projectDir}/OpenCV",
+    ],
+]
+
+android {
+    namespace = "com.example.mobile"
+    compileSdk = 35
+    ndkVersion = flutter.ndkVersion
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
+
+    kotlinOptions {
+        jvmTarget = JavaVersion.VERSION_1_8
+    }
+
+    defaultConfig {
+        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+        applicationId = "com.example.mobile"
+        // You can update the following values to match your application needs.
+        // For more information, see: https://flutter.dev/to/review-gradle-config.
+        minSdk = 24
+        targetSdk = flutter.targetSdkVersion
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
+
+        buildConfigField "boolean", "PADDLE_OCR_ASSETS_ENABLED", paddleOcrDownloadAssets.toString()
+        buildConfigField "boolean", "PADDLE_OCR_NATIVE_ENABLED", paddleOcrEnableNative.toString()
+        buildConfigField "String", "PADDLE_OCR_ASSET_DIR", "\"${paddleOcrAssetDir}\""
+
+        ndk {
+            abiFilters.addAll(paddleOcrAbiFilters)
+        }
+    }
+
+    if (paddleOcrEnableNative) {
+        externalNativeBuild {
+            cmake {
+                path "src/main/cpp/CMakeLists.txt"
+                version "3.22.1"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // TODO: Add your own signing config for the release build.
+            // Signing with the debug keys for now, so `flutter run --release` works.
+            signingConfig = signingConfigs.debug
+        }
+    }
+}
+
+tasks.register("preparePaddleOcrAssets") {
+    group = "paddleocr"
+    description = "下载 PaddleOCR 轻量模型与字典资源"
+
+    doLast {
+        if (!paddleOcrDownloadAssets) {
+            println("Skip PaddleOCR asset download because paddleOcrDownloadAssets=false")
+            return
+        }
+
+        file(paddleOcrCacheDir).mkdirs()
+
+        paddleOcrArchives.each { archive ->
+            def destination = file(archive.dest)
+            if (destination.exists()) {
+                println("PaddleOCR asset already exists: ${destination}")
+                return
+            }
+
+            destination.parentFile.mkdirs()
+            def fileName = archive.src.tokenize('/').last()
+            def cacheFile = file("${paddleOcrCacheDir}/${fileName}")
+
+            if (!cacheFile.exists()) {
+                ant.get(src: archive.src, dest: cacheFile, skipexisting: true)
+            }
+
+            if (archive.raw == true) {
+                copy {
+                    from cacheFile
+                    into destination.parentFile
+                    rename { destination.name }
+                }
+                return
+            }
+
+            copy {
+                from tarTree(cacheFile)
+                into destination.parentFile
+            }
+        }
+    }
+}
+
+preBuild.dependsOn(tasks.named("preparePaddleOcrAssets"))
+
+flutter {
+    source = "../.."
+}
